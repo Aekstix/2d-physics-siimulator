@@ -26,6 +26,7 @@ small_font = pygame.font.SysFont("consolas", 14)
 
 # -------------------- Simulation state --------------------
 gravity = 9.81
+friction_coefficient = 0.44  # coefficient of kinetic friction on the ground
 launch_speed = 25.0
 launch_angle = 50.0
 time_scale = 1.0
@@ -42,6 +43,7 @@ origin_y = GROUND_Y
 running = True
 paused = False
 launched = False
+landed = False
 elapsed = 0.0
 trail = []
 
@@ -52,11 +54,12 @@ def world_to_screen(x, y):
 
 
 def reset_simulation():
-    global projectile, elapsed, trail, launched, paused
+    global projectile, elapsed, trail, launched, landed, paused
     projectile = PhysicsObject(0.0, 0.0, 1.0, 0.9)
     elapsed = 0.0
     trail = []
     launched = False
+    landed = False
     paused = False
 
 
@@ -108,16 +111,17 @@ def draw_scene():
     # HUD
     draw_text(screen, "PROJECTILE MOTION", 25, 20)
     draw_text(screen, f"Speed: {launch_speed:.1f} m/s   Angle: {launch_angle:.1f} deg   Gravity: {gravity:.2f} m/s^2", 25, 52)
+    draw_text(screen, f"Ground friction coefficient: {friction_coefficient:.2f}", 25, 210)
     draw_text(screen, f"Time: {elapsed:.2f} s", 25, 88)
     draw_text(screen, f"Position: x={projectile.x:.2f} m, y={projectile.y:.2f} m", 25, 116)
     draw_text(screen, f"Velocity: vx={projectile.vx:.2f} m/s, vy={projectile.vy:.2f} m/s", 25, 144)
 
-    status = "PAUSED" if paused else ("IN FLIGHT" if launched else "READY")
+    status = "PAUSED" if paused else ("SLIDING" if landed else ("IN FLIGHT" if launched else "READY"))
     draw_text(screen, f"Status: {status}", 25, 182, GREEN if not paused else YELLOW)
 
     # Instructions
     draw_text(screen, "SPACE: launch / pause    R: reset    UP/DOWN: angle    LEFT/RIGHT: speed", 25, HEIGHT - 70, WHITE, small_font)
-    draw_text(screen, "G / H: decrease/increase gravity    ESC: quit", 25, HEIGHT - 45, WHITE, small_font)
+    draw_text(screen, "G / H: decrease/increase gravity    N / M: decrease/increase friction    ESC: quit", 25, HEIGHT - 45, WHITE, small_font)
     pygame.display.flip()
 
 
@@ -155,21 +159,38 @@ while running:
                 gravity = min(25.0, gravity + 0.5)
             elif event.key == pygame.K_g:
                 gravity = max(0.0, gravity - 0.5)
+            elif event.key == pygame.K_n:
+                friction_coefficient = max(0.0, friction_coefficient - 0.05)
+            elif event.key == pygame.K_m:
+                friction_coefficient = min(2.0, friction_coefficient + 0.05)
 
     if launched and not paused:
-        projectile.apply_gravity(gravity)
-        projectile.update(sim_dt)
+        if not landed:
+            # While airborne, gravity changes vertical velocity.
+            projectile.apply_gravity(gravity)
+            projectile.update(sim_dt)
+
+            # Detect landing. Keep horizontal velocity so the projectile
+            # continues sliding along the ground (no friction in this model).
+            if projectile.y <= 0:
+                projectile.y = 0
+                projectile.vy = 0
+                landed = True
+        else:
+            # Once landed, kinetic friction slows the projectile horizontally.
+            # Its acceleration has magnitude mu * g and opposes its motion.
+            friction_acceleration = friction_coefficient * gravity
+            if projectile.vx > 0:
+                projectile.vx = max(0.0, projectile.vx - friction_acceleration * sim_dt)
+            elif projectile.vx < 0:
+                projectile.vx = min(0.0, projectile.vx + friction_acceleration * sim_dt)
+
+            projectile.x += projectile.vx * sim_dt
+
         elapsed += sim_dt
 
         point = world_to_screen(projectile.x, projectile.y)
         trail.append(point)
-
-        # Stop the projectile when it reaches the ground.
-        if projectile.y <= 0:
-            projectile.y = 0
-            projectile.vy = 0
-            projectile.vx = 0
-            paused = True
 
         # Stop updating if it has moved beyond the visible area.
         if projectile.x > (WIDTH - origin_x) / SCALE:
